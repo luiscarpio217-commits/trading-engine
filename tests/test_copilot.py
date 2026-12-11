@@ -295,7 +295,7 @@ def test_morning_list_once_per_weekday(tmp_path):
     text = lists[0]["text"]
     assert "1. XYZ, score 72" in text
     assert "Buys above $10.10, not above $10.40" in text
-    assert "BUY alerts come between 9:30 AM to 3:30 PM ET" in text
+    assert "BUY alerts (with share counts) come from 9:30 AM to 3:30 PM ET" in text
     sat = TODAY + timedelta(days=4)
     engine.manage_once(now=et(sat, 9, 30))
     assert len([m for m in tg.messages if m["text"].startswith("APEX morning list")]) == 1

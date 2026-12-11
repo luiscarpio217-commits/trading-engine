@@ -289,7 +289,7 @@ class Copilot:
 
     def _send_morning_list(self, day: date, entries: list[WatchlistEntry],
                            open_count: int) -> None:
-        window = (f"{fmt_time(self.apex.window_start())} to "
+        window = (f"from {fmt_time(self.apex.window_start())} to "
                   f"{fmt_time(self.apex.window_end())} ET")
         if not entries:
             self.notifier.send(f"APEX morning list ({day:%a %b %d}): nothing on the "
@@ -308,10 +308,10 @@ class Copilot:
                     levels = None
             if levels:
                 trigger, cap = levels
-                line += (f". Buys above {money(trigger)}, not above {money(cap)}"
-                         f" (about {self.shares_for(cap, cap * (1 - self.apex.stop_pct))} shares)")
+                line += f". Buys above {money(trigger)}, not above {money(cap)}"
             lines.append(line)
-        lines.append(f"BUY alerts come between {window}. Open APEX trades: {open_count}.")
+        lines.append(f"BUY alerts (with share counts) come {window}. "
+                     f"Open APEX trades: {open_count}.")
         self.notifier.send("\n".join(lines), quiet=True)
 
     # -- helpers / persistence ------------------------------------------------------------
