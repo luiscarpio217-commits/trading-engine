@@ -25,6 +25,7 @@ import logging
 import math
 import os
 import tempfile
+import threading
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Callable, Iterable, Optional
@@ -71,6 +72,9 @@ class Copilot:
         self.trades: dict[str, dict] = {}       # signal_id -> what we told Louis / what he did
         self.morning_sent: str = ""             # session date of the last morning list
         self._positions: list[dict] = []        # last snapshot, for /status
+        # manage (tick, SELL alerts) and the Telegram poll job run on different
+        # scheduler threads; one lock keeps self.trades and the state file sane
+        self._lock = threading.RLock()
         self._load()
 
     # -- sizing -----------------------------------------------------------------------
@@ -97,6 +101,11 @@ class Copilot:
     def on_entry(self, signal: Signal, entry: Optional[WatchlistEntry],
                  now: datetime) -> None:
         """A shadow position just opened: send the BUY alert."""
+        with self._lock:
+            self._on_entry(signal, entry, now)
+
+    def _on_entry(self, signal: Signal, entry: Optional[WatchlistEntry],
+                  now: datetime) -> None:
         price = signal.entry_price
         max_entry = signal.max_entry_price or price
         stop, target = signal.stop_loss, signal.target_price
@@ -136,6 +145,10 @@ class Copilot:
 
     def on_trade_closed(self, record: TradeRecord) -> None:
         """A shadow position closed: send the SELL alert."""
+        with self._lock:
+            self._on_trade_closed(record)
+
+    def _on_trade_closed(self, record: TradeRecord) -> None:
         t = self.trades.get(record.signal_id)
         if t is None or t.get("closed"):
             return
@@ -165,6 +178,11 @@ class Copilot:
         positions: dicts with signal_id, symbol, source, mark, stop_loss, target,
         last_day (bool), trailing_level (float | None), sessions_held, max_hold_days.
         """
+        with self._lock:
+            self._tick(now_local, list(positions), entries)
+
+    def _tick(self, now_local: datetime, positions: list[dict],
+              entries: Callable[[], list[WatchlistEntry]]) -> None:
         apex_positions = [p for p in positions if p.get("source") == "apex"]
         self._positions = apex_positions
         if now_local.weekday() >= 5:
@@ -206,7 +224,12 @@ class Copilot:
 
     def poll(self) -> None:
         """Handle button taps and /status, /help."""
-        for update in self.notifier.poll():
+        updates = self.notifier.poll()  # network call outside the lock
+        with self._lock:
+            self._handle(updates)
+
+    def _handle(self, updates: list) -> None:
+        for update in updates:
             try:
                 if isinstance(update, ButtonTap):
                     self._on_tap(update)
