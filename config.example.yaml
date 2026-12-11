@@ -132,6 +132,7 @@ apex:
   trail_arm_pct: null              # trailing stop: arm once up N%...
   trail_giveback_pct: null         # ...exit on an N% drop from the high (both null = off)
   restricted_tickers: []           # never-trade list
+  max_avg_dollar_volume: null   # size cap from the backtest's size table (null = none)
   copilot:
     enabled: false                 # Telegram BUY/SELL alerts for trading by hand
     # credentials: export TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=...

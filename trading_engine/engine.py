@@ -286,6 +286,12 @@ class TradingEngine:
                 if not ok:
                     log.debug("apex %s filtered: %s", symbol, reason)
                     continue
+                if cfg.apex.max_avg_dollar_volume is not None and not daily.empty:
+                    recent = daily.tail(21).iloc[:-1] if len(daily) > 20 else daily
+                    dollar_vol = float((recent["close"] * recent["volume"]).mean())
+                    if dollar_vol > cfg.apex.max_avg_dollar_volume:
+                        log.debug("apex %s filtered: too big ($%.0f/day)", symbol, dollar_vol)
+                        continue
                 intraday = self.market_data.get_intraday(
                     symbol, cfg.data.intraday_interval, cfg.data.intraday_lookback_days)
                 if intraday.empty:

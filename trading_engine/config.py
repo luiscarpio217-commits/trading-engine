@@ -306,6 +306,9 @@ class ApexSettings:
     min_price: float = 1.0
     max_price: float = 50.0
     min_avg_dollar_volume: float = 200_000.0
+    # Skip stocks that trade more than this per day (20-day average), to stay
+    # in the small names where APEX's backtest did best. None = no cap.
+    max_avg_dollar_volume: Optional[float] = None
     cooldown_minutes: int = 390         # one attempt per stock per day
     # New entries only inside this ET window. A same-day trade that starts at
     # 3:50 has no room to work, so the default stops new entries at 3:30.

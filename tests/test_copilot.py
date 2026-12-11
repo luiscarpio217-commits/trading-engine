@@ -418,3 +418,17 @@ def test_loss_halt_from_other_strategies_keeps_apex_position(tmp_path):
     assert [p.symbol for p in engine.orders.open_positions()] == ["XYZ"]
     assert not any(m["text"].startswith("SELL") for m in tg.messages)
     engine.shutdown()
+
+
+
+def test_size_cap_skips_big_stocks(tmp_path):
+    # FakeMarket's daily bars trade about $10M a day
+    small, big = tmp_path / "small", tmp_path / "big"
+    small.mkdir()
+    big.mkdir()
+    engine, _, _ = make_engine(small, {"max_avg_dollar_volume": 5_000_000.0})
+    assert engine.scan_once(now=TUE_1030) == []
+    engine.shutdown()
+    engine, _, _ = make_engine(big, {"max_avg_dollar_volume": 50_000_000.0})
+    assert len(engine.scan_once(now=TUE_1030)) == 1
+    engine.shutdown()

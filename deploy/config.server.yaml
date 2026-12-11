@@ -44,6 +44,7 @@ apex:
   trail_arm_pct: null
   trail_giveback_pct: null
   restricted_tickers: []   # never-trade list, e.g. [ABC, XYZ]
+  max_avg_dollar_volume: null   # size cap from the backtest's size table (null = none)
   copilot:
     enabled: true          # Telegram alerts: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in /etc/trading-engine/env
     account_size_usd: 1000 # Louis's real trading account, for share counts in BUY alerts
