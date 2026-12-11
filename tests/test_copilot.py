@@ -406,3 +406,15 @@ def test_fmt_time():
     assert fmt_time(__import__("datetime").time(9, 30)) == "9:30 AM"
     assert fmt_time(__import__("datetime").time(15, 55)) == "3:55 PM"
     assert fmt_time(__import__("datetime").time(12, 0)) == "12:00 PM"
+
+
+def test_loss_halt_from_other_strategies_keeps_apex_position(tmp_path):
+    engine, market, tg = make_engine(tmp_path)
+    engine.scan_once(now=TUE_1030)
+    engine.manage_once(now=TUE_1030 + timedelta(minutes=1))
+    engine.risk.on_trade_closed(-5_000)  # e.g. EDGE2 losses trip the 3% limit
+    assert engine.risk.halted
+    engine.manage_once(now=TUE_1030 + timedelta(minutes=2))
+    assert [p.symbol for p in engine.orders.open_positions()] == ["XYZ"]
+    assert not any(m["text"].startswith("SELL") for m in tg.messages)
+    engine.shutdown()

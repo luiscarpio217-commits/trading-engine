@@ -35,7 +35,20 @@ apex:
   enabled: true            # APEX insider-buy watchlist: paper trades tagged source='apex'
   watchlist_path: /opt/apex/data/watchlist.json
   min_score: 50
-  max_hold_days: 5         # set from the APEX backtest's best hold length
+  max_hold_days: 5         # set from the APEX backtest's best hold length (1 = same day)
   stop_pct: 0.06
   target_pct: 0.12
+  entry_window_start: "09:30"   # new APEX entries (and BUY alerts) only in this ET window
+  entry_window_end: "15:30"
+  # trailing stop: leave off unless the backtest's --trail rows beat plain stop/target
+  trail_arm_pct: null
+  trail_giveback_pct: null
+  restricted_tickers: []   # never-trade list, e.g. [ABC, XYZ]
+  copilot:
+    enabled: true          # Telegram alerts: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in /etc/trading-engine/env
+    account_size_usd: 1000 # Louis's real trading account, for share counts in BUY alerts
+    risk_per_trade_pct: 0.01
+    max_position_pct: 0.25
+    morning_list_time: "09:00"
+    state_path: /opt/trading-engine/data/copilot.json
   min_avg_dollar_volume: 200000

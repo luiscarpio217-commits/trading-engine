@@ -118,3 +118,29 @@ edge2:
   # journal split P&L / win rate / profit factor per source. EDGE2 tables
   # (flagged_stocks, flag_outcomes) live inside the same trading.db.
   # Catalyst NLP runs in keyword mode - no torch/transformers required.
+
+apex:
+  enabled: false                   # APEX insider-buy watchlist -> paper trades (source='apex')
+  watchlist_path: /opt/apex/data/watchlist.json
+  min_score: 50
+  max_hold_days: 5                 # trading sessions; 1 = out by the close (same day)
+  stop_pct: 0.06
+  target_pct: 0.12
+  max_chase_pct: 0.03              # don't buy more than 3% above the prior-day high
+  entry_window_start: "09:30"      # new entries only inside this ET window
+  entry_window_end: "15:30"
+  trail_arm_pct: null              # trailing stop: arm once up N%...
+  trail_giveback_pct: null         # ...exit on an N% drop from the high (both null = off)
+  restricted_tickers: []           # never-trade list
+  copilot:
+    enabled: false                 # Telegram BUY/SELL alerts for trading by hand
+    # credentials: export TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=...
+    # (find the chat id with: python -m trading_engine telegram-setup)
+    account_size_usd: 1000         # your real account, for share counts
+    risk_per_trade_pct: 0.01       # lose <= 1% of the account if the stop hits
+    max_position_pct: 0.25         # <= 25% of the account in one stock
+    morning_list_time: "09:00"     # ET, weekdays
+    close_reminder_minutes: 15     # before eod_flatten_time on a position's last day
+    trail_alert_min_move_pct: 1.0  # only text a new trailing stop if it rose >= 1%
+    poll_seconds: 5
+    state_path: data/copilot.json

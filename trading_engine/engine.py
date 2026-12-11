@@ -537,7 +537,10 @@ class TradingEngine:
         self.risk.mark_equity(account.equity)
         if self.risk.should_flatten_on_halt and not self._halt_flattened:
             log.warning("daily loss auto-shutoff: flattening all positions")
-            self.orders.flatten_all("daily_loss_halt")
+            # With co-pilot on, Louis is holding real shares that follow the APEX
+            # position's own stop/target/time rules. Another strategy's losses on
+            # the shared paper account must not close it (and text him SELL).
+            self.orders.flatten_all("daily_loss_halt", include_swing=self.copilot is None)
             self._halt_flattened = True
 
         if _time.monotonic() - self._last_equity_log >= 60:

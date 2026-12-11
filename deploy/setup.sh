@@ -69,6 +69,10 @@ DISCORD_WEBHOOK_URL=
 # data.provider is alpaca; never used to place orders while broker is paper.
 ALPACA_API_KEY_ID=
 ALPACA_API_SECRET_KEY=
+# Telegram for APEX co-pilot alerts (apex.copilot.enabled). Token from
+# BotFather; chat id from: python -m trading_engine telegram-setup
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
 EOF
     chmod 600 "$ENV_FILE"
     echo "    created $ENV_FILE - set your username/password next (see deploy/README.md)"
