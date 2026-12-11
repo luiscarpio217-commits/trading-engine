@@ -160,6 +160,8 @@ class Signal:
     # trade held overnight and closed at the flatten time on its Nth trading
     # session (entry day = 1) unless the stop or target hits first.
     max_hold_days: Optional[int] = None
+    # Highest price worth paying (APEX co-pilot "don't buy above"). None = no cap.
+    max_entry_price: Optional[float] = None
     created_at: datetime = field(default_factory=utcnow)
     id: str = field(default_factory=lambda: new_id("sig"))
 

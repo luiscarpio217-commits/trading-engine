@@ -6,6 +6,7 @@
     trading-engine web [--config ...]
     trading-engine report [--config ...]
     trading-engine weekly-report [--config ...] [--days 7] [--post]
+    trading-engine telegram-setup [--config ...]   # find TELEGRAM_CHAT_ID, send a test
 """
 
 from __future__ import annotations
@@ -198,6 +199,42 @@ def cmd_weekly_report(args) -> int:
     return 0
 
 
+def cmd_telegram_setup(args, session=None) -> int:
+    """Find Louis's chat id and send a test message.
+
+    1. Create a bot with BotFather and export TELEGRAM_BOT_TOKEN.
+    2. Send the bot any message from your phone.
+    3. Run this: it prints the chat id to put in TELEGRAM_CHAT_ID. Once that
+       is set too, it sends a test message.
+    """
+    from .notify.telegram import TelegramNotifier, find_chats
+
+    settings = _load(args).apex.copilot
+    token = settings.token
+    if not token:
+        print(f"${settings.token_env} is not set. Create a bot with BotFather in Telegram "
+              f"(/newbot), then export {settings.token_env}=<the token>.")
+        return 2
+    chats = find_chats(token, session=session)
+    if chats:
+        print("Chats that messaged the bot:")
+        for c in chats:
+            print(f"  chat id {c['chat_id']}  ({c['name']})")
+    else:
+        print("No messages found. Send your bot any message (like 'hi') from your phone, "
+              "then run this again.")
+    chat_id = settings.chat_id
+    if not chat_id:
+        print(f"Set {settings.chat_id_env} to your chat id above, then run this again "
+              f"to send a test message.")
+        return 0 if chats else 1
+    notifier = TelegramNotifier(token, chat_id, session=session)
+    ok = notifier.send("APEX co-pilot is connected. You'll get the morning list, BUY and "
+                       "SELL alerts here. Send /help any time.") is not None
+    print("test message sent" if ok else "test message FAILED - check the token and chat id")
+    return 0 if ok else 1
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="trading-engine",
                                      description="Day trading strategy engine")
@@ -225,6 +262,10 @@ def main(argv=None) -> int:
     p_report = sub.add_parser("report", help="print performance stats from the trade log")
     p_report.add_argument("--limit", type=int, default=20)
     p_report.set_defaults(func=cmd_report)
+
+    p_tg = sub.add_parser("telegram-setup",
+                          help="find your Telegram chat id and send a test alert")
+    p_tg.set_defaults(func=cmd_telegram_setup)
 
     p_week = sub.add_parser("weekly-report",
                             help="P&L by source (ironfrost/edge2/apex) for the last N days")

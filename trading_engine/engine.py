@@ -7,7 +7,10 @@ Two scheduled jobs drive the system:
                            APEX trades), daily-loss auto-shutoff
 
 With apex.enabled, each scan also checks the APEX insider-buy watchlist with
-the insider_breakout strategy (equity, held up to apex.max_hold_days). With
+the insider_breakout strategy (equity, held up to apex.max_hold_days), only
+inside apex.entry_window and never for apex.restricted_tickers. With
+apex.copilot.enabled, every APEX paper trade is also texted to Louis on
+Telegram (BUY / SELL alerts, morning list, reminders) - see apex/copilot.py. With
 engine.state_path set, open positions and the paper account are saved after
 every manage pass and restored at startup.
 
@@ -37,6 +40,7 @@ from .storage.state import load_state, save_state
 from .storage.trade_log import TradeLog
 from .strategies import (InsiderBreakoutStrategy, MarketSnapshot, MomentumBreakoutStrategy,
                          OptionsFlowStrategy, Strategy)
+from .strategies.insider_breakout import prior_session
 
 log = logging.getLogger(__name__)
 
@@ -134,6 +138,17 @@ class TradingEngine:
             log.info("apex watchlist enabled: %s (min score %.0f, hold <= %d sessions)",
                      cfg.apex.watchlist_path, cfg.apex.min_score, cfg.apex.max_hold_days)
 
+        self.copilot = None
+        if cfg.apex.enabled and cfg.apex.copilot.enabled:
+            from .apex.copilot import Copilot
+            self.copilot = Copilot(cfg.apex.copilot, cfg.apex,
+                                   flatten_time=cfg.filters.flatten_time(),
+                                   breakout_levels=self._breakout_levels)
+            log.info("apex co-pilot enabled: telegram %s, account $%.0f",
+                     "on" if self.copilot.notifier.enabled else
+                     f"OFF (set ${cfg.apex.copilot.token_env} and ${cfg.apex.copilot.chat_id_env})",
+                     cfg.apex.copilot.account_size_usd)
+
         self._state_path = cfg.engine.state_path or ""
         if self._state_path:
             try:
@@ -215,6 +230,11 @@ class TradingEngine:
         self.trade_log.set_signal_status(record.signal_id, "closed")
         self.risk.on_trade_closed(record.pnl)
         self._option_meta.pop(record.symbol, None)
+        if self.copilot is not None and record.source == "apex":
+            try:
+                self.copilot.on_trade_closed(record)
+            except Exception:
+                log.exception("copilot sell alert failed for %s", record.symbol)
 
     # -- scan cycle -----------------------------------------------------------
 
@@ -244,8 +264,16 @@ class TradingEngine:
         cfg = self.config
         today = self.filters.market_hours.session_date(now)
         out: list[Signal] = []
+        local_t = self.filters.market_hours.now_local(now).time()
+        if not (cfg.apex.window_start() <= local_t < cfg.apex.window_end()):
+            log.debug("apex: %s outside entry window %s-%s", local_t,
+                      cfg.apex.entry_window_start, cfg.apex.entry_window_end)
+            return out
+        restricted = cfg.apex.restricted_set()
         for entry in self.apex_watchlist.entries(today, now):
             symbol = entry.ticker
+            if symbol in restricted:
+                continue
             try:
                 if self._in_cooldown(symbol, InsiderBreakoutStrategy.name, now):
                     continue
@@ -279,7 +307,11 @@ class TradingEngine:
                                     self.broker.name, symbol)
                         self.trade_log.set_signal_status(signal.id, "skipped:not_paper")
                         continue
-                    self._execute_signal(signal, now)
+                    if self._execute_signal(signal, now) and self.copilot is not None:
+                        try:
+                            self.copilot.on_entry(signal, entry, now)
+                        except Exception:
+                            log.exception("copilot buy alert failed for %s", symbol)
             except Exception:
                 log.exception("apex scan failed for %s", symbol)
         return out
@@ -335,15 +367,16 @@ class TradingEngine:
 
     # -- execution path ------------------------------------------------------------
 
-    def _execute_signal(self, signal: Signal, now: Optional[datetime] = None) -> None:
+    def _execute_signal(self, signal: Signal, now: Optional[datetime] = None) -> bool:
+        """Size and place a signal. True when an entry order went in."""
         if self.orders.has_open_exposure(signal.symbol):
             self.trade_log.set_signal_status(signal.id, "skipped:existing_exposure")
-            return
+            return False
         ok, reason = self.risk.can_open(len(self.orders.open_positions()))
         if not ok:
             self.trade_log.set_signal_status(signal.id, f"blocked:{reason}")
             log.info("signal %s blocked: %s", signal.id, reason)
-            return
+            return False
 
         premium = None
         if signal.contract is not None:
@@ -366,7 +399,7 @@ class TradingEngine:
                 signal.id, f"sized_zero:{sizing.reason or 'unknown'}")
             log.info("signal %s sized to zero [%s]: %s", signal.id,
                      sizing.reason or "unknown", "; ".join(sizing.notes))
-            return
+            return False
 
         self._prime_paper_marks(signal, premium)
         session = self.filters.market_hours.session_date(now or signal.created_at)
@@ -375,10 +408,10 @@ class TradingEngine:
                                            session_date=session)
         if order is None:
             self.trade_log.set_signal_status(signal.id, "not_submitted")
-            return
+            return False
         if order.status.value == "rejected":
             self.trade_log.set_signal_status(signal.id, "rejected_by_broker")
-            return
+            return False
         if signal.instrument is Instrument.OPTION and signal.contract is not None:
             contract = signal.contract
             self._option_meta[contract.occ] = OptionMarkModel.calibrate(
@@ -393,13 +426,56 @@ class TradingEngine:
         log.info("executed signal %s: qty %d, risk $%.2f (%.2f%% %s)%s", signal.id,
                  sizing.qty, sizing.risk_dollars, sizing.risk_pct * 100, sizing.method,
                  f" [{'; '.join(sizing.notes)}]" if sizing.notes else "")
+        return True
 
     def _profit_protection_for(self, strategy: str):
         """The strategy's premium profit-protection settings (may be all-off)."""
         return {
             "momentum_breakout": self.config.strategies.momentum_breakout.profit_protection,
             "options_flow": self.config.strategies.options_flow.profit_protection,
+            "insider_breakout": self.config.apex.profit_protection(),
         }.get(strategy)
+
+    def _breakout_levels(self, symbol: str, day) -> Optional[tuple[float, float]]:
+        """(prior-day high, don't-buy-above price) for the co-pilot morning list."""
+        daily = self.market_data.get_daily(symbol, self.config.data.daily_lookback_days)
+        prev = prior_session(daily, day)
+        if prev is None:
+            return None
+        high = float(prev["high"])
+        return high, high * (1.0 + self.config.apex.max_chase_pct)
+
+    def _copilot_tick(self, now: datetime) -> None:
+        today = self.filters.market_hours.session_date(now)
+        rows = []
+        for p in self.orders.open_positions():
+            if p.source != "apex" or p.qty <= 0:
+                continue
+            held = sessions_held(p.entry_session or p.entry_time.date(), today)
+            rows.append({
+                "signal_id": p.signal_id, "symbol": p.symbol, "source": p.source,
+                "mark": p.mark or p.avg_entry, "stop_loss": p.stop_loss, "target": p.target,
+                "sessions_held": held, "max_hold_days": p.max_hold_days,
+                "last_day": bool(p.max_hold_days) and held >= (p.max_hold_days or 0),
+                "trailing_level": self.orders.trailing_stop_level(p),
+            })
+        restricted = self.config.apex.restricted_set()
+
+        def entries():
+            if self.apex_watchlist is None:
+                return []
+            return [e for e in self.apex_watchlist.entries(today, now)
+                    if e.ticker not in restricted]
+
+        self.copilot.tick(self.filters.market_hours.now_local(now), rows, entries)
+
+    def copilot_poll(self) -> None:
+        if self.copilot is None:
+            return
+        try:
+            self.copilot.poll()
+        except Exception:
+            log.exception("copilot poll failed")
 
     def _prime_paper_marks(self, signal: Signal, premium: Optional[float]) -> None:
         if not isinstance(self.broker, PaperBroker):
@@ -453,6 +529,11 @@ class TradingEngine:
         except Exception as exc:
             log.warning("get_account failed: %s", exc)
             return
+        if self.copilot is not None:
+            try:
+                self._copilot_tick(now)
+            except Exception:
+                log.exception("copilot tick failed")
         self.risk.mark_equity(account.equity)
         if self.risk.should_flatten_on_halt and not self._halt_flattened:
             log.warning("daily loss auto-shutoff: flattening all positions")
@@ -579,6 +660,7 @@ class TradingEngine:
             "trades": self.trade_log.recent_trades(10),
             "stats": self.trade_log.stats(),
             "apex": self._apex_status(today),
+            "copilot": self.copilot.status() if self.copilot is not None else None,
         }
 
     def _apex_status(self, today) -> Optional[dict]:
@@ -610,6 +692,11 @@ class TradingEngine:
                           seconds=self.config.engine.manage_interval_seconds,
                           id="manage", coalesce=True, max_instances=1,
                           misfire_grace_time=30)
+        if self.copilot is not None:
+            scheduler.add_job(self.copilot_poll, "interval",
+                              seconds=self.config.apex.copilot.poll_seconds,
+                              id="copilot_poll", coalesce=True, max_instances=1,
+                              misfire_grace_time=30)
         if self.edge2_bridge is not None:
             scheduler.add_job(self.edge2_cycle, "interval",
                               seconds=self.config.edge2.scan_interval_seconds,

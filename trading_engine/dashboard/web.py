@@ -39,6 +39,7 @@ def resolve_credentials() -> tuple[Optional[str], Optional[str]]:
 
 _PAGE = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Day Trading Engine</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root { color-scheme: dark; }
   body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; margin: 24px;
@@ -56,20 +57,34 @@ _PAGE = """<!DOCTYPE html>
   th { color: #9aa0a6; font-weight: 500; font-size: 11px; text-transform: uppercase; }
   .pos { color: #4caf7d; } .neg { color: #ff5252; }
   h2 { font-size: 14px; color: #c8ccd4; margin: 18px 0 8px; }
+  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  @media (max-width: 640px) {
+    body { margin: 12px; }
+    .card { min-width: 0; flex: 1 1 calc(50% - 12px); padding: 10px 12px;
+            box-sizing: border-box; }
+    .card .value { font-size: 17px; }
+    table { font-size: 12px; white-space: nowrap; }
+    th, td { padding: 5px 6px; }
+  }
 </style></head>
 <body>
 <h1>Day Trading Engine</h1>
 <div class="meta" id="meta">loading…</div>
 <div class="cards" id="cards"></div>
 <div id="sources-wrap" style="display:none">
-  <h2>Performance by Source</h2><table id="sources"></table>
+  <h2>Performance by Source</h2><div class="scroll"><table id="sources"></table></div>
 </div>
-<h2>Open Positions</h2><table id="positions"></table>
+<div id="copilot-wrap" style="display:none">
+  <h2>APEX Co-pilot Alerts <span class="meta" id="copilot-meta"></span></h2>
+  <div class="scroll"><table id="copilot"></table></div>
+</div>
+<h2>Open Positions</h2><div class="scroll"><table id="positions"></table></div>
 <div id="apex-wrap" style="display:none">
-  <h2>APEX Watchlist <span class="meta" id="apex-meta"></span></h2><table id="apex"></table>
+  <h2>APEX Watchlist <span class="meta" id="apex-meta"></span></h2>
+  <div class="scroll"><table id="apex"></table></div>
 </div>
-<h2>Active Signals</h2><table id="signals"></table>
-<h2>Recent Trades</h2><table id="trades"></table>
+<h2>Active Signals</h2><div class="scroll"><table id="signals"></table></div>
+<h2>Recent Trades</h2><div class="scroll"><table id="trades"></table></div>
 <script>
 const fmt = (v, d=2) => v == null ? "" : Number(v).toLocaleString(undefined,
   {minimumFractionDigits: d, maximumFractionDigits: d});
@@ -102,6 +117,22 @@ async function refresh() {
       ["Trades", stats.total_trades ?? 0],
     ].map(([l, v]) => `<div class="card"><div class="label">${l}</div>` +
                       `<div class="value">${v}</div></div>`).join("");
+    const cp = s.copilot;
+    document.getElementById("copilot-wrap").style.display = cp ? "" : "none";
+    if (cp) {
+      document.getElementById("copilot-meta").textContent =
+        `telegram ${cp.telegram ? "on" : "OFF"} · account $${fmt(cp.account_size_usd, 0)}`;
+      const you = {in: "in", skipped: "skipped", pending: "no answer"};
+      fillTable("copilot",
+        ["Alerted", "Ticker", "You", "Buy up to", "Stop", "Target", "Shares", "Result"],
+        (cp.recent || []).map(t => `<tr><td>${(t.alerted_at || "").slice(5, 16).replace("T", " ")}</td>` +
+          `<td><b>${t.ticker}</b></td><td>${you[t.status] || t.status}</td>` +
+          `<td>${fmt(t.max_entry)}</td><td>${fmt(t.stop)}</td><td>${fmt(t.target)}</td>` +
+          `<td>${t.shares}</td>` +
+          (t.closed ? `<td class="${t.paper_pct >= 0 ? "pos" : "neg"}">` +
+                      `${fmt(t.paper_pct, 1)}% ${(t.exit_reason || "").replace("_", " ")}</td>`
+                    : "<td>open</td>") + "</tr>"));
+    }
     const bySource = stats.by_source || {};
     const srcNames = Object.keys(bySource).sort();
     document.getElementById("sources-wrap").style.display = srcNames.length ? "" : "none";

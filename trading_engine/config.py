@@ -235,6 +235,49 @@ class Edge2Settings:
 
 
 @dataclass
+class CopilotSettings:
+    """Co-pilot mode: APEX paper trades every signal and texts Louis on Telegram.
+
+    Louis places the real trades himself. For each APEX signal the engine
+    opens a paper "shadow" position and sends a BUY alert (buy-up-to price,
+    stop, target, share count for account_size_usd) with I'm in / Skip
+    buttons. When the shadow position exits (stop, target, trailing stop,
+    time stop) it sends a SELL alert. Also: a morning list before the open,
+    a sell-by-the-close reminder on a position's last day, and "raise your
+    stop" messages when the trailing stop moves up.
+
+    Credentials come from the environment (never this file):
+        TELEGRAM_BOT_TOKEN  from BotFather
+        TELEGRAM_CHAT_ID    find it with: python -m trading_engine telegram-setup
+    Missing credentials = alerts are logged but not sent.
+    """
+
+    enabled: bool = False
+    token_env: str = "TELEGRAM_BOT_TOKEN"
+    chat_id_env: str = "TELEGRAM_CHAT_ID"
+    account_size_usd: float = 1_000.0     # Louis's real account, for share counts
+    risk_per_trade_pct: float = 0.01      # lose at most 1% of the account if the stop hits
+    max_position_pct: float = 0.25        # and never put more than 25% in one stock
+    morning_list_time: str = "09:00"      # ET, weekdays
+    morning_list_max: int = 10
+    close_reminder_minutes: int = 15      # before eod_flatten_time on a position's last day
+    trail_alert_min_move_pct: float = 1.0 # only text a new stop if it rose >= 1%
+    poll_seconds: int = 5                 # how often to check for button taps
+    state_path: str = "data/copilot.json"
+
+    @property
+    def token(self) -> str:
+        return os.environ.get(self.token_env, "").strip()
+
+    @property
+    def chat_id(self) -> str:
+        return os.environ.get(self.chat_id_env, "").strip()
+
+    def morning_time(self) -> time:
+        return _parse_hhmm(self.morning_list_time)
+
+
+@dataclass
 class ApexSettings:
     """APEX insider-buy watchlist -> short-term equity paper trades.
 
@@ -264,6 +307,34 @@ class ApexSettings:
     max_price: float = 50.0
     min_avg_dollar_volume: float = 200_000.0
     cooldown_minutes: int = 390         # one attempt per stock per day
+    # New entries only inside this ET window. A same-day trade that starts at
+    # 3:50 has no room to work, so the default stops new entries at 3:30.
+    entry_window_start: str = "09:30"
+    entry_window_end: str = "15:30"
+    # Trailing stop on the stock price (percent units, like profit_protection):
+    # once a position is up trail_arm_pct, exit if it falls trail_giveback_pct
+    # from its highest price. Both None = off. The backtest can test it with
+    # --trail ARM,GIVEBACK before you turn it on here.
+    trail_arm_pct: Optional[float] = None
+    trail_giveback_pct: Optional[float] = None
+    # Never-trade list (same idea as APEX's RESTRICTED_TICKERS): skipped even
+    # if they show up in the watchlist file.
+    restricted_tickers: list[str] = field(default_factory=list)
+    copilot: CopilotSettings = field(default_factory=CopilotSettings)
+
+    def window_start(self) -> time:
+        return _parse_hhmm(self.entry_window_start)
+
+    def window_end(self) -> time:
+        return _parse_hhmm(self.entry_window_end)
+
+    def restricted_set(self) -> set[str]:
+        return {str(t).strip().upper() for t in (self.restricted_tickers or []) if str(t).strip()}
+
+    def profit_protection(self) -> ProfitProtectionSettings:
+        """The trailing stop expressed in the engine's profit-protection settings."""
+        return ProfitProtectionSettings(trailing=TrailingSettings(
+            arm_pct=self.trail_arm_pct, giveback_pct=self.trail_giveback_pct))
 
 
 @dataclass

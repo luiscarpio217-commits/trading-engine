@@ -84,6 +84,7 @@ class InsiderBreakoutStrategy(Strategy):
 
         stop = price * (1.0 - self.s.stop_pct)
         target = price * (1.0 + self.s.target_pct)
+        max_entry = prev_high * (1.0 + self.s.max_chase_pct)
         who = ", ".join(entry.insiders[:3]) or "insider"
         reasons = [
             f"APEX score {entry.score:.0f}: {entry.insider_class or 'insider'} buy by {who}"
@@ -109,4 +110,5 @@ class InsiderBreakoutStrategy(Strategy):
             reasons=reasons,
             source="apex",
             max_hold_days=self.s.max_hold_days,
+            max_entry_price=round(max_entry, 4),
         )

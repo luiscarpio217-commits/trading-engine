@@ -7,6 +7,7 @@ Responsibilities:
     the currently filled quantity (re-placed as partials accrete),
   * monitor stops/targets engine-side (options have no reliable broker
     stops, and the engine-side check also backstops equity stops),
+  * optional trailing stop on long share positions (APEX co-pilot),
   * premium-based profit protection for option positions: a fixed
     take-profit (close at +N% premium gain) and/or a trailing lock (once
     up arm%, close after a giveback% retrace off the peak mark) — both
@@ -200,6 +201,11 @@ class OrderManager:
                     if profit_protection.trailing.enabled:
                         position.trail_arm_pct = profit_protection.trailing.arm_pct
                         position.trail_giveback_pct = profit_protection.trailing.giveback_pct
+            elif (signal.source == "apex" and signal.direction is Direction.LONG
+                  and profit_protection is not None and profit_protection.trailing.enabled):
+                # APEX trailing stop on the share price (percent of price)
+                position.trail_arm_pct = profit_protection.trailing.arm_pct
+                position.trail_giveback_pct = profit_protection.trailing.giveback_pct
             self._orders[order.id] = order
             self._seen_fill[order.id] = 0.0
             self.broker.submit_order(order)
@@ -384,7 +390,7 @@ class OrderManager:
         """Arm and ratchet the trailing high-water mark. Persists on the
         position across manage cycles; a new high can never trigger its own
         retrace (peak is updated before the exit check reads it)."""
-        if (pos.instrument is not Instrument.OPTION
+        if (not (pos.instrument is Instrument.OPTION or _long_equity(pos))
                 or pos.trail_arm_pct is None or pos.trail_giveback_pct is None
                 or pos.avg_entry <= 0 or pos.mark <= 0):
             return
@@ -422,7 +428,19 @@ class OrderManager:
             if (pos.peak_mark > 0 and pos.trail_giveback_pct is not None
                     and pos.mark <= pos.peak_mark * (1.0 - pos.trail_giveback_pct / 100.0)):
                 return "trailing_lock"
+        # trailing stop on the share price (APEX co-pilot): long shares only
+        if (_long_equity(pos) and pos.mark > 0 and pos.peak_mark > 0
+                and pos.trail_giveback_pct is not None
+                and pos.mark <= pos.peak_mark * (1.0 - pos.trail_giveback_pct / 100.0)):
+            return "trailing_stop"
         return ""
+
+    def trailing_stop_level(self, pos: ManagedPosition) -> Optional[float]:
+        """Current trailing exit price for an armed long-equity position, else None."""
+        if (_long_equity(pos) and pos.peak_mark > 0
+                and pos.trail_giveback_pct is not None):
+            return pos.peak_mark * (1.0 - pos.trail_giveback_pct / 100.0)
+        return None
 
     def close_position(self, pos: ManagedPosition, reason: str) -> Optional[Order]:
         with self._lock:
@@ -578,6 +596,10 @@ class OrderManager:
                 self.on_order_update(order)
             except Exception:
                 log.exception("on_order_update callback failed")
+
+
+def _long_equity(pos: ManagedPosition) -> bool:
+    return pos.instrument is Instrument.EQUITY and pos.direction is Direction.LONG
 
 
 def _entry_done(order: Optional[Order]) -> bool:
